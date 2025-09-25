@@ -121,7 +121,6 @@ footer.nav button.active { color:#0f172a; }
   </div>
 </div>
 
-
 <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
 <script>
 let stations=[
@@ -165,6 +164,27 @@ function updateUI(){
 }
 updateUI();
 
+// ===== Modal login =====
+loginBtn.addEventListener('click',()=>{ document.getElementById('login-modal').style.display='flex'; });
+document.getElementById('close-login').addEventListener('click',()=>{ document.getElementById('login-modal').style.display='none'; });
+document.getElementById('submit-login').addEventListener('click',()=>{
+  const name=document.getElementById('login-name').value.trim();
+  const email=document.getElementById('login-email').value.trim();
+  if(name && email){
+    currentUser={name,email};
+    localStorage.setItem('ez_user',JSON.stringify(currentUser));
+    updateUI();
+    document.getElementById('login-modal').style.display='none';
+    alert('Đăng nhập thành công!');
+  } else alert('Vui lòng nhập đủ tên và email!');
+});
+logoutBtn.addEventListener('click',()=>{
+  currentUser=null;
+  localStorage.removeItem('ez_user');
+  updateUI();
+  alert('Đã đăng xuất!');
+});
+
 // ===== Map init =====
 const map=L.map('map').setView([10.8546,106.7840],13);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
@@ -178,17 +198,103 @@ function distance(lat1, lon1, lat2, lon2){
   return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
 }
 
+// ===== Booking =====
+window.bookFromMap = function(id){
+  if(!currentUser){alert('Vui lòng đăng nhập!'); return;}
+  const st=stations.find(s=>s.id===id);
+  if(st.slots<=0){alert('Hết chỗ trống!'); return;}
+  pendingStation=st;
+  document.getElementById('payment-modal').style.display='flex';
+}
+document.getElementById('close-payment').addEventListener('click',()=>{
+  document.getElementById('payment-modal').style.display='none';
+  pendingStation=null;
+});
+document.getElementById('confirm-payment').addEventListener('click',()=>{
+  if(!pendingStation) return;
+  let st=pendingStation;
+  st.slots--;
+  let price=st.price;
+  const code=document.getElementById('promo-code').value.trim();
+  if(code==="ENERZO50") price=price/2;
+  const method=document.getElementById('payment-method').value;
+  const expireTime = Date.now() + 30*60*1000; // 30 phút
+  bookings.push({
+    id: Date.now(),
+    station: st.name,
+    price: price,
+    method: method,
+    status:"Đã thanh toán",
+    date: new Date().toLocaleString(),
+    expire: expireTime
+  });
+  points+=5;
+  localStorage.setItem('ez_bookings',JSON.stringify(bookings));
+  localStorage.setItem('ez_points',points);
+  updateUI(); renderBookings(); renderStations();
+  document.getElementById('payment-modal').style.display='none';
+  pendingStation=null;
+  alert(`Đặt chỗ thành công tại ${st.name}! Thanh toán bằng ${method}.`);
+});
+function cancelBooking(id){
+  const idx=bookings.findIndex(b=>b.id===id);
+  if(idx!==-1){
+    const st=stations.find(s=>s.name===bookings[idx].station);
+    if(st) st.slots++;
+    bookings.splice(idx,1);
+    localStorage.setItem('ez_bookings',JSON.stringify(bookings));
+    renderBookings(); renderStations();
+    alert("Đã hủy đặt chỗ!");
+  }
+}
+function cleanExpiredBookings(){
+  const now=Date.now();
+  let changed=false;
+  bookings=bookings.filter(b=>{
+    if(b.expire && now>b.expire){
+      const st=stations.find(s=>s.name===b.station);
+      if(st) st.slots++;
+      changed=true;
+      return false;
+    }
+    return true;
+  });
+  if(changed){
+    localStorage.setItem('ez_bookings',JSON.stringify(bookings));
+    renderBookings(); renderStations();
+  }
+}
+setInterval(cleanExpiredBookings,60000);
+function renderBookings(){
+  const list=document.getElementById('bookings-list');
+  list.innerHTML='';
+  if(bookings.length===0){list.innerHTML='<div class="empty">Chưa có đặt chỗ nào</div>'; return;}
+  bookings.forEach(b=>{
+    const remain = Math.max(0, Math.floor((b.expire-Date.now())/60000));
+    const item=document.createElement('div');
+    item.className='booking-item';
+    item.innerHTML=`
+      <div>
+        <b>${b.station}</b><br>
+        <span class="booking-meta">${b.date} — còn ${remain} phút<br>
+        Giá: ${b.price}k VND — ${b.status} (${b.method})</span>
+      </div>
+      <button class="btn ghost">Hủy</button>
+    `;
+    item.querySelector('button').addEventListener('click',()=>cancelBooking(b.id));
+    list.appendChild(item);
+  });
+}
+
 // ===== Station rendering =====
 function renderStations(){
   document.getElementById('stations-list').innerHTML='';
   map.eachLayer(l=>{if(l instanceof L.Marker && !l._isTile) map.removeLayer(l);});
-
   let sortedStations=[...stations];
   if(userLocation){
     sortedStations.sort((a,b)=>distance(userLocation.lat,userLocation.lon,a.lat,a.lon)-
                               distance(userLocation.lat,userLocation.lon,b.lat,b.lon));
   }
-
   sortedStations.forEach(st=>{
     const item=document.createElement('div');
     let extra='';
@@ -199,7 +305,6 @@ function renderStations(){
     item.innerHTML=`<div><b>${st.name}</b><br><span class='station-meta'>${st.slots} chỗ trống — ${st.price}k VND${extra}</span></div><button class='btn'>Đặt</button>`;
     item.querySelector('button').addEventListener('click',()=>bookFromMap(st.id));
     document.getElementById('stations-list').appendChild(item);
-
     const marker=L.marker([st.lat,st.lon]).addTo(map);
     marker.bindPopup(`<b>${st.name}</b><br>${st.slots} chỗ trống — ${st.price}k VND<br><button class='btn' onclick='bookFromMap(${st.id})'>Đặt chỗ</button>`);
   });
@@ -225,12 +330,26 @@ function locateUser(auto=false){
 }
 document.getElementById('locate-btn').addEventListener('click',()=>locateUser(false));
 document.getElementById('refresh-markers').addEventListener('click',renderStations);
-
-// ===== Auto locate khi load =====
 locateUser(true);
 
-// ===== Bookings, login/logout, v.v. giữ nguyên =====
-// ... (giữ nguyên các hàm bookFromMap, cancelBooking, renderBookings, login/logout)
+// ===== Điều hướng =====
+function showSection(sectionId){
+  document.querySelectorAll('footer.nav button').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
+  document.getElementById(sectionId).classList.add('active');
+  document.querySelector(`footer.nav button[data-target="${sectionId}"]`)?.classList.add('active');
+}
+document.querySelectorAll('footer.nav button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    window.location.hash = btn.dataset.target;
+    showSection(btn.dataset.target);
+  });
+});
+window.addEventListener('load',()=>{
+  const hash = window.location.hash.replace('#','');
+  if(hash) showSection(hash);
+  renderStations(); renderBookings();
+});
 </script>
 
 </body>
